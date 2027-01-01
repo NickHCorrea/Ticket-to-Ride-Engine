@@ -1,97 +1,98 @@
 import re
+from pathlib import Path
+
+DESTINATION_PATTERN = re.compile(
+    r"^(?P<dest1>.+?)\s+(?P<points>\d+)\s+(?P<dest2>.+)$"
+)
+COUNTRY_HEADER_PATTERN = re.compile(r"^(?P<dest1>.+?)\s+(?P<rest>\d+.*)$")
+COUNTRY_ENTRY_PATTERN = re.compile(r"(\d+)\s+(.+?)(?=\s+\d+\s+|$)")
+
 
 class DestinationCard:
-	def __init__(self, dest1, dest2, points):
-		self.destinations = [dest1, dest2]
-		self.points = points
-	
-	def __getstate__(self): return self.__dict__
-	def __setstate__(self, d): self.__dict__.update(d)
+    def __init__(self, dest1, dest2, points):
+        self.destinations = [dest1, dest2]
+        self.points = points
 
-	def __str__(self):
-		return str(self.destinations) + " " + str(self.points)
+    def __getstate__(self):
+        return self.__dict__
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+
+    def __str__(self):
+        return f"{self.destinations} {self.points}"
+
 
 class DestinationCountryCard(DestinationCard):
-	def setType(self, ctype):
-		self.type = ctype
+    def __init__(self, dest1, dest2, points, ctype=""):
+        super().__init__(dest1, dest2, points)
+        self.type = ctype
 
-	def __str__(self):
-		return str(self.destinations) + " " + str(self.points) + " " + self.type
+    def __str__(self):
+        return f"{self.destinations} {self.points} {self.type}"
 
-#class DestinationCityCountryCard(DestinationCard):
-#	def setType():
-#		self.type = 'city'
 
 def loaddestinationdeckfromfile(filename):
-	file = open(filename, 'r')
+    deck = []
 
-	deck = []
+    with Path(filename).open(encoding="utf-8") as file:
+        for raw_line in file:
+            line = raw_line.strip()
+            if not line:
+                break
 
-	line = file.readline()
-	while len(line.strip()) > 0:
-		index = re.search('\d', line).start()
-		index_space = line[index:].index(' ')
+            match = DESTINATION_PATTERN.match(line)
+            if match is None:
+                continue
 
-		deck.append(DestinationCard(line[:index-1], line[index+index_space+1:].strip(), int(line[index:index+index_space])))
+            deck.append(
+                DestinationCard(
+                    match.group("dest1"),
+                    match.group("dest2"),
+                    int(match.group("points")),
+                )
+            )
 
-		line = file.readline()
+    return deck
 
-	return deck
 
 def loadcountrydestinationdeck(filename, ctype):
-	file = open(filename, 'r')
+    deck = []
 
-	deck = []
+    with Path(filename).open(encoding="utf-8") as file:
+        for raw_line in file:
+            line = raw_line.strip()
+            if not line:
+                break
 
-	line = file.readline()
-	while len(line.strip()) > 0:
-		index = re.search('\d', line)
+            header_match = COUNTRY_HEADER_PATTERN.match(line)
+            if header_match is None:
+                continue
 
-		dest1 = line[:index.start()-1]
-		dests2 = []
-		points = []
+            dest1 = header_match.group("dest1")
+            entries = COUNTRY_ENTRY_PATTERN.findall(header_match.group("rest"))
+            points = [int(pts) for pts, _ in entries]
+            dests2 = [dest.strip() for _, dest in entries]
 
-		while index:
-			index_space = line[index.start():].index(' ')
-			#index_space2 = line[index_space:].index(' ')
-			temp_index = re.search('\d', line[index.start()+index_space:])
+            deck.append(DestinationCountryCard(dest1, dests2, points, ctype))
 
-			points.append(int(line[index.start():index.start()+index_space]))
+    return deck
 
-			if temp_index:
-				temp_abs_index = temp_index.start() + index.start() + index_space
-				dests2.append(line[index.start()+index_space+1:temp_abs_index-1].strip())
-			else:
-				dests2.append(line[index.start()+index_space+1:].strip())
-
-			line = line[temp_abs_index:]
-			index = re.search('\d', line)
-
-		obj = DestinationCountryCard(dest1, dests2, points)
-		obj.setType(ctype)
-		deck.append(obj)
-
-		line = file.readline()
-
-	return deck
 
 def destinationdeckdict(dest_list, board="usa"):
-	result = {}
+    if board in {"europe", "asia"}:
+        result = dict.fromkeys(dest_list[6:], 1)
+        result["long_routes"] = dest_list[:6]
+        return result
 
-	if board == "europe" or board == "asia":
-		for dest in dest_list[6:]:
-			result[dest] = 1
-	
-		result['long_routes'] = dest_list[:6]
-	else:
-		for dest in dest_list:
-			result[dest] = 1
+    return dict.fromkeys(dest_list, 1)
 
-	return result
 
-def loadswitzerlanddestinationdeck(dest_filename, country_country_dest_filename, city_country_dest_filename):
-	dest_deck = loaddestinationdeckfromfile(dest_filename)
-	country_deck = loadcountrydestinationdeck(country_country_dest_filename, 'country')
-	city_deck = loadcountrydestinationdeck(city_country_dest_filename, 'city')
+def loadswitzerlanddestinationdeck(
+    dest_filename, country_country_dest_filename, city_country_dest_filename
+):
+    dest_deck = loaddestinationdeckfromfile(dest_filename)
+    country_deck = loadcountrydestinationdeck(country_country_dest_filename, "country")
+    city_deck = loadcountrydestinationdeck(city_country_dest_filename, "city")
 
-	return destinationdeckdict(dest_deck + country_deck + city_deck)
+    return destinationdeckdict(dest_deck + country_deck + city_deck)

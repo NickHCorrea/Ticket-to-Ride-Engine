@@ -1,306 +1,311 @@
-import networkx as nx
 import operator
 import random
 
+import networkx as nx
+
+
 class LongRouteJunkieAgent:
-	def __init__(self):
-		self.current_objective_route = None
-		self.current_objective_color = None
-		self.players_previous_points = -1
+    def __init__(self):
+        self.current_objective_route = None
+        self.current_objective_color = None
+        self.players_previous_points = -1
 
-	def decide(self, game, pnum):
-		possible_moves = game.get_possible_moves(pnum)
-		
-		if possible_moves[0].function == 'chooseDestinationCards':
-			self.players_previous_points = -1
-			#list_of_destinations = []
+    def decide(self, game, pnum):
+        possible_moves = game.get_possible_moves(pnum)
 
-			return self.chooseDestinations(possible_moves, game, pnum, 3)
+        if possible_moves[0].function == "chooseDestinationCards":
+            self.players_previous_points = -1
+            return self.choose_destinations(possible_moves, game, pnum, 3)
 
-		claim_route_moves = []
-		draw_train_card_moves = []
-		
-		for move in possible_moves:
-			#if move.function == 'drawDestinationCards':
-			#	move_draw_dest = move
-			if move.function == 'claimRoute': 
-				claim_route_moves.append(move)
-			elif move.function == 'drawTrainCard':
-				draw_train_card_moves.append(move)
+        claim_route_moves = [
+            move for move in possible_moves if move.function == "claimRoute"
+        ]
+        draw_train_card_moves = [
+            move for move in possible_moves if move.function == "drawTrainCard"
+        ]
 
-		total_current_points = 0
-		for i in range(0, len(game.players)):
-			total_current_points += game.players[i].points
+        total_current_points = sum(player.points for player in game.players)
+        if self.players_previous_points < total_current_points:
+            city1, city2, color = self.generate_game_plan(game, pnum)
+            self.current_objective_route = [city1, city2]
+            self.current_objective_color = color
+            self.players_previous_points = total_current_points
 
-		if self.players_previous_points < total_current_points:
-			x = self.generate_game_plan(game, pnum)
-			self.current_objective_route = [x[0], x[1]]
-			self.current_objective_color = x[2]
-			self.players_previous_points = total_current_points
+        if self.current_objective_color is not None:
+            objective_move = self._select_objective_move(
+                game, pnum, claim_route_moves, draw_train_card_moves
+            )
+            if objective_move is not None:
+                return objective_move
 
-		if self.current_objective_color != None:
-			#if self.current_objective_color == 'drawDestination':
-			#	self.players_previous_points = -1
-			#	return move_draw_dest
-			
-			for move in claim_route_moves:
-				#print self.current_objective_route
-				#print move.args
-				if (move.args[0] == self.current_objective_route[0] and move.args[1] == self.current_objective_route[1]) or (move.args[1] == self.current_objective_route[0] and move.args[0] == self.current_objective_route[1]):
-					return move
-			
-			draw_top_move = None
-			draw_wild_move = None
-			if self.current_objective_color.lower() != 'gray':
-				for move in draw_train_card_moves:
-					if move.args.lower() == self.current_objective_color.lower():
-						return move
-					if move.args.lower() == 'wild':
-						draw_wild_move = move
-					if move.args.lower() == 'top':
-						draw_top_move = move			
-			else:
-				max_color = {x:game.players[pnum].hand[x] for x in game.players[pnum].hand if x != 'destination' and x != 'wild'}
-				max_color = max(max_color.iteritems(), key=operator.itemgetter(1))
+        if draw_train_card_moves:
+            return random.choice(draw_train_card_moves)
+        if claim_route_moves:
+            return random.choice(claim_route_moves)
 
-				for move in draw_train_card_moves:
-					if move.args == max_color:
-						return move
-					if move.args.lower() == 'wild':
-						draw_wild_move = move
-					if move.args.lower() == 'top':
-						draw_top_move = move
+        return random.choice(possible_moves)
 
-			if draw_wild_move != None:
-				return draw_wild_move
-			if draw_top_move != None:
-				return draw_top_move
-		
-		if len(draw_train_card_moves) > 0:
-			return random.choice(draw_train_card_moves)
-		if len(claim_route_moves) > 0:
-			return random.choice(claim_route_moves)
-		
-		return random.choice(possible_moves)
+    def _select_objective_move(
+        self, game, pnum, claim_route_moves, draw_train_card_moves
+    ):
+        target_cities = set(self.current_objective_route)
+        for move in claim_route_moves:
+            if {move.args[0], move.args[1]} == target_cities:
+                return move
 
-	def generate_game_plan(self, game, pnum):
-		#shortest path between destinations - 1 destination at a time
-		#connect destination edges
-		#get long routes
-		joint_graph = self.joint_graph(game, pnum, 3 if game.players[pnum].number_of_trains >= 3 else game.players[pnum].number_of_trains)
-		city1 = None
-		city2 = None
-		color = None
-		min_trains_threshold = 8
+        if self.current_objective_color.lower() != "gray":
+            desired_color = self.current_objective_color.lower()
+        else:
+            hand_colors = {
+                color: count
+                for color, count in game.players[pnum].hand.items()
+                if color not in ("destination", "wild")
+            }
+            desired_color = max(hand_colors.items(), key=operator.itemgetter(1))[
+                0
+            ].lower()
 
-		list_of_destinations = self.destinations_not_completed(game, pnum, joint_graph)
-		if list_of_destinations:
-			#most_valuable_route = max(list_of_destinations, key='points')[0]
-			most_valuable_route_index = max(xrange(len(list_of_destinations)), key=lambda index: list_of_destinations[index]['points'])
-			most_valuable_route = list_of_destinations[most_valuable_route_index]
-			result = self.chooseNextRouteTarget(game, pnum, joint_graph, most_valuable_route['city1'], most_valuable_route['city2'])
-			if result != False:
-				city1, city2, color = result
-		if city1 == None:
-			#min_number_of_trains = min([x.number_of_trains for x in game.players])
-			#if min_number_of_trains >= min_trains_threshold and sum(game.destination_deck.deck.values()) > 0:
-			#	#for move in possible_moves:
-			#	#	if move.function == 'drawDestinationCards':
-			#	#		return move
-			#	return ['drawDestination', 'drawDestination', 'drawDestination']
-			#else:
-			#	result = self.chooseMaxRoute(game, pnum);
-			result = self.chooseMaxRoute(game, pnum)
-		
-		return result			
+        draw_top_move = None
+        draw_wild_move = None
+        for move in draw_train_card_moves:
+            card = move.args.lower()
+            if card == desired_color:
+                return move
+            if card == "wild":
+                draw_wild_move = move
+            elif card == "top":
+                draw_top_move = move
 
-	def calculate_value(self, cities, points, graph):
-		try:
-			if graph.has_path(graph, cities[0], cities[1]):
-				left_to_claim = 0
-				path = graph.shortest_path(graph, cities[0], cities[1])
-				for s in range(0, len(path)-1):
-					for t in range(s+1, len(path)):
-						temp = 0
-						for edge in graph[path[s]][path[t]]:
-							if edge['owner'] == -1:
-								temp = edge['weight']
-							else:
-								temp = 0
-								break
-						
-						left_to_claim = left_to_claim + temp
-						
-				return [float(points), float(left_to_claim)]
-			else:
-				return [float(-1.0 * points), float(50)]
-		except:
-			return [float(-1.0 * points), float(50)]
+        return draw_wild_move or draw_top_move
 
-	def chooseDestinations(self, moves, game, pnum, min_weight_edge):
-		best_move = (0, None)
-		least_worst_move = (0, None)
-		joint_graph = self.joint_graph(game, pnum, min_weight_edge)
-		
-		for m in moves:
-			current_move_value = 0
-			number_of_trains_needed = 0			
-			points = 0
-			
-			for dest in m.args[1]:
-				temp = self.calculate_value(dest.destinations, dest.points, joint_graph)
-				current_move_value += temp[0]
-				number_of_trains_needed += temp[1]
-				points += dest.points
-			
-			if number_of_trains_needed <= game.players[pnum].number_of_trains:
-				total = current_move_value / number_of_trains_needed
-				if total > best_move[0]:
-					best_move = (total, m)
-			else:
-				if least_worst_move[1] == None:
-					least_worst_move = (points, m)
-				else:
-					if least_worst_move[0] > points:
-						least_worst_move = (points, m)
-		
-		if best_move[1] != None:
-			return best_move[1]
-		
-		return least_worst_move[1]
+    def generate_game_plan(self, game, pnum):
+        min_weight = min(3, game.players[pnum].number_of_trains)
+        joint_graph = self.joint_graph(game, pnum, min_weight)
+        list_of_destinations = self.destinations_not_completed(game, pnum, joint_graph)
 
-	def destinations_not_completed(self, game, pnum, joint_graph):
-		result = []
-		graph = game.player_graph(pnum)
+        if list_of_destinations:
+            most_valuable = max(list_of_destinations, key=operator.itemgetter("points"))
+            result = self.choose_next_route_target(
+                game,
+                pnum,
+                joint_graph,
+                most_valuable["city1"],
+                most_valuable["city2"],
+            )
+            if result is not None:
+                return result
 
-		destination_cards = game.players[pnum].hand_destination_cards
-		for card in destination_cards:
-			city1 = card.destinations[0]
-			city2 = card.destinations[1]
-			try:
-				nx.shortest_path(graph, city1, city2)
-				solved = True
-			except:
-				solved = False
+        return self.choose_max_route(game, pnum)
 
-			if not solved:
-				if city1 in joint_graph.nodes() and city2 in joint_graph.nodes() and nx.has_path(joint_graph, city1, city2):
-					try:
-						result.append({'city1': city1, 'city2': city2, 'points': card.points, 'type': card.type})
-					except:
-						result.append({'city1': city1, 'city2': city2, 'points': card.points})
+    @staticmethod
+    def calculate_value(cities, points, graph):
+        city1, city2 = cities[0], cities[1]
+        if (
+            city1 not in graph
+            or city2 not in graph
+            or not nx.has_path(graph, city1, city2)
+        ):
+            return [float(-points), 50.0]
 
-		return result
+        left_to_claim = 0
+        path = nx.shortest_path(graph, city1, city2)
+        for i in range(len(path) - 1):
+            edges = graph[path[i]][path[i + 1]].values()
+            if any(edge["owner"] != -1 for edge in edges):
+                continue
+            left_to_claim += next(iter(edges))["weight"]
 
-	def free_routes_graph(self, graph, number_of_players, min_weight_edge=0):
-		G = nx.MultiGraph()
+        return [float(points), float(left_to_claim)]
 
-		visited_nodes = []
-		
-		for node1 in graph:
-			for node2 in graph[node1]:
-				if node2 not in visited_nodes:
-					locked = False
-					for edge in graph[node1][node2]:
-						if number_of_players < 4:
-							if graph[node1][node2][edge]['owner'] != -1:
-								locked = True
+    def choose_destinations(self, moves, game, pnum, min_weight_edge):
+        best_score = 0.0
+        best_move = None
+        least_worst_points = None
+        least_worst_move = moves[0]
+        joint_graph = self.joint_graph(game, pnum, min_weight_edge)
+        available_trains = game.players[pnum].number_of_trains
 
-					if not locked:
-						for edge in graph[node1][node2]:
-							if graph[node1][node2][edge]['owner'] == -1 and graph[node1][node2][edge]['weight'] >= min_weight_edge:
-								G.add_edge(node1, node2, weight=graph[node1][node2][edge]['weight'], color=graph[node1][node2][edge]['color'], owner=-1)
+        for move in moves:
+            current_move_value = 0.0
+            trains_needed = 0.0
+            points = 0
 
-			visited_nodes.append(node1)
-		
-		return G
+            for dest in move.args[1]:
+                value, needed = self.calculate_value(
+                    dest.destinations, dest.points, joint_graph
+                )
+                current_move_value += value
+                trains_needed += needed
+                points += dest.points
 
-	def joint_graph(self, game, pnum, min_weight_edge=0):
-		free_connections_graph = self.free_routes_graph(game.board.graph, game.number_of_players, min_weight_edge)
-		player_edges = game.player_graph(pnum).edges()
-		
-		joint_graph = free_connections_graph
-		for edge in player_edges:
-			joint_graph.add_edge(edge[0], edge[1], weight=0, color='none', owner=pnum)
+            if least_worst_points is None or points < least_worst_points:
+                least_worst_points = points
+                least_worst_move = move
 
-		return joint_graph
+            if trains_needed <= available_trains:
+                total = (
+                    current_move_value / trains_needed
+                    if trains_needed > 0
+                    else float("inf")
+                )
+                if total > best_score:
+                    best_score = total
+                    best_move = move
 
-	def chooseNextRouteTarget(self, game, pnum, graph, city1, city2):
-		try:
-			list_of_route_nodes = nx.shortest_path(graph, city1, city2)
-		except:
-			return False
+        return best_move if best_move is not None else least_worst_move
 
-		list_of_colors = set()
-		cities = []
-		for i in range(0, len(list_of_route_nodes)-1):
-			cities = [list_of_route_nodes[i], list_of_route_nodes[i+1]]
-			for key in graph[list_of_route_nodes[i]][list_of_route_nodes[i+1]]:
-				edge = graph[list_of_route_nodes[i]][list_of_route_nodes[i+1]][key]
+    @staticmethod
+    def destinations_not_completed(game, pnum, joint_graph):
+        result = []
+        player_graph = game.player_graph(pnum)
 
-				if edge['owner'] != -1:
-					list_of_colors = set()
-					cities = []
-					break
+        for card in game.players[pnum].hand_destination_cards:
+            city1, city2 = card.destinations[0], card.destinations[1]
+            solved = (
+                city1 in player_graph
+                and city2 in player_graph
+                and nx.has_path(player_graph, city1, city2)
+            )
+            if (
+                solved
+                or city1 not in joint_graph
+                or city2 not in joint_graph
+                or not nx.has_path(joint_graph, city1, city2)
+            ):
+                continue
 
-				list_of_colors.add(edge['color'].lower())
+            entry = {"city1": city1, "city2": city2, "points": card.points}
+            if hasattr(card, "type"):
+                entry["type"] = card.type
+            result.append(entry)
 
-			if len(cities) != 0:
-				break
+        return result
 
-		color_weight = []
-		list_of_colors = list(list_of_colors)
-		if 'gray' in list_of_colors:
-			list_of_colors = [x for x in game.players[pnum].hand if x != 'destination']
-		for color in list_of_colors:
-			color_weight.append(game.players[pnum].hand[color.lower()])
-			
-		max_weight = color_weight.index(max(color_weight))
-		desired_color = list_of_colors[max_weight]
+    @staticmethod
+    def free_routes_graph(graph, number_of_players, min_weight_edge=0):
+        free_graph = nx.MultiGraph()
+        visited_nodes = set()
 
-		return [cities[0], cities[1], desired_color]
-	
-	def rank(self, edge, game, pnum):
-		color = edge['color'].lower()
-		player_colors_no_wild = {x:game.players[pnum].hand[x] for x in game.players[pnum].hand if x != 'wild' and x != 'destination'}
-		number_of_wilds = game.players[pnum].hand['wild']
-		max_color_value = max(player_colors_no_wild.values())
-		
-		if color == 'gray':
-			if max_color_value >= edge['weight']:
-				return 15
-			if max_color_value + number_of_wilds >= edge['weight']:
-				return 9
-			return 10 - edge['weight'] + max_color_value
+        for node1, neighbors in graph.adj.items():
+            for node2, edges in neighbors.items():
+                if node2 in visited_nodes:
+                    continue
 
-		if player_colors_no_wild[color] >= edge['weight']:
-			return 10
-		if player_colors_no_wild[color] + number_of_wilds >= edge['weight']:
-			return 9
+                locked = number_of_players < 4 and any(
+                    edge["owner"] != -1 for edge in edges.values()
+                )
+                if locked:
+                    continue
 
-		return 9 - edge['weight'] + max_color_value
-	
-	def chooseMaxRoute(self, game, pnum):
-		number_of_trains_left = game.players[pnum].number_of_trains
-		max_size = 0
-		list_of_edges = []
-	
-		free_routes_graph = self.free_routes_graph(game.board.graph, game.number_of_players)
-		for city1 in free_routes_graph:
-			for city2 in free_routes_graph[city1]:
-				for e in free_routes_graph[city1][city2]:
-					edge = free_routes_graph[city1][city2][e]
-					if edge['weight'] <= number_of_trains_left:
-						if edge['weight'] > max_size:
-							max_size = edge['weight']
-							list_of_edges = [(edge, city1, city2)]
-						elif edge['weight'] == max_size:
-							list_of_edges.append((edge, city1, city2))
+                for edge in edges.values():
+                    if edge["owner"] == -1 and edge["weight"] >= min_weight_edge:
+                        free_graph.add_edge(
+                            node1,
+                            node2,
+                            weight=edge["weight"],
+                            color=edge["color"],
+                            owner=-1,
+                        )
 
-		if len(list_of_edges) > 0:
-			best_route = [self.rank(x[0], game, pnum) for x in list_of_edges]
-			best_route = list_of_edges[best_route.index(max(best_route))]
-		
-			return [best_route[1], best_route[2], best_route[0]['color']]
-		
-		return [None, None, None]
+            visited_nodes.add(node1)
+
+        return free_graph
+
+    def joint_graph(self, game, pnum, min_weight_edge=0):
+        joint_graph = self.free_routes_graph(
+            game.board.graph, game.number_of_players, min_weight_edge
+        )
+        for city1, city2 in game.player_graph(pnum).edges():
+            joint_graph.add_edge(city1, city2, weight=0, color="none", owner=pnum)
+
+        return joint_graph
+
+    @staticmethod
+    def choose_next_route_target(game, pnum, graph, city1, city2):
+        if (
+            city1 not in graph
+            or city2 not in graph
+            or not nx.has_path(graph, city1, city2)
+        ):
+            return None
+
+        route_nodes = nx.shortest_path(graph, city1, city2)
+        available_colors = set()
+        target_cities = []
+
+        for i in range(len(route_nodes) - 1):
+            src, dst = route_nodes[i], route_nodes[i + 1]
+            edges = graph[src][dst].values()
+            if any(edge["owner"] != -1 for edge in edges):
+                continue
+            target_cities = [src, dst]
+            available_colors = {edge["color"].lower() for edge in edges}
+            break
+
+        if not target_cities:
+            return None
+
+        hand = game.players[pnum].hand
+        candidate_colors = (
+            [color for color in hand if color != "destination"]
+            if "gray" in available_colors
+            else list(available_colors)
+        )
+        desired_color = max(
+            candidate_colors, key=lambda color: hand.get(color.lower(), 0)
+        )
+        return [target_cities[0], target_cities[1], desired_color]
+
+    @staticmethod
+    def rank(edge, game, pnum):
+        color = edge["color"].lower()
+        hand = game.players[pnum].hand
+        player_colors_no_wild = {
+            card: count
+            for card, count in hand.items()
+            if card not in ("wild", "destination")
+        }
+        number_of_wilds = hand["wild"]
+        max_color_value = max(player_colors_no_wild.values())
+        weight = edge["weight"]
+
+        if color == "gray":
+            if max_color_value >= weight:
+                return 15
+            if max_color_value + number_of_wilds >= weight:
+                return 9
+            return 10 - weight + max_color_value
+
+        color_count = player_colors_no_wild.get(color, 0)
+        if color_count >= weight:
+            return 10
+        if color_count + number_of_wilds >= weight:
+            return 9
+
+        return 9 - weight + max_color_value
+
+    def choose_max_route(self, game, pnum):
+        trains_left = game.players[pnum].number_of_trains
+        max_size = 0
+        candidate_edges = []
+
+        free_graph = self.free_routes_graph(game.board.graph, game.number_of_players)
+        for city1, neighbors in free_graph.adj.items():
+            for city2, edges in neighbors.items():
+                for edge in edges.values():
+                    weight = edge["weight"]
+                    if weight > trains_left:
+                        continue
+                    if weight > max_size:
+                        max_size = weight
+                        candidate_edges = [(edge, city1, city2)]
+                    elif weight == max_size:
+                        candidate_edges.append((edge, city1, city2))
+
+        if not candidate_edges:
+            return [None, None, None]
+
+        best_edge, best_city1, best_city2 = max(
+            candidate_edges, key=lambda item: self.rank(item[0], game, pnum)
+        )
+        return [best_city1, best_city2, best_edge["color"]]
